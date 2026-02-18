@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YPX Haradadır</title>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
+    
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #121212; color: white; margin: 0; padding: 0; overflow: hidden; }
+        .container { max-width: 500px; margin: auto; display: flex; flex-direction: column; height: 100vh; position: relative; }
+        header { background: #e74c3c; padding: 15px; text-align: center; font-weight: bold; font-size: 20px; box-shadow: 0 4px 10px rgba(0,0,0,0.3); display: flex; justify-content: space-between; align-items: center; }
+        .admin-trigger { cursor: pointer; opacity: 0.5; font-size: 14px; }
+        #chat-box { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 10px; }
+        .message { background: #1e1e1e; padding: 10px; border-radius: 8px; border-left: 5px solid #3498db; position: relative; animation: slideIn 0.3s ease; word-wrap: break-word; }
+        .ypx-alert { border-left: 5px solid #e74c3c; background: #2c1a1a; }
+        .time { font-size: 11px; color: #888; display: block; margin-top: 5px; }
+        .admin-controls { display: none; margin-top: 5px; border-top: 1px solid #333; padding-top: 5px; }
+        .is-admin .admin-controls { display: block !important; }
+        .btn-del { background: #ff4d4d; color: white; border: none; padding: 3px 8px; border-radius: 3px; cursor: pointer; font-size: 10px; margin-right: 5px; }
+        #loc-modal { display: none; position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%); background: #222; width: 90%; border-radius: 10px; padding: 15px; box-shadow: 0 0 20px rgba(0,0,0,0.5); z-index: 100; border: 1px solid #e74c3c; }
+        .loc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .loc-item { background: #333; padding: 10px; text-align: center; border-radius: 5px; cursor: pointer; font-size: 13px; }
+        .controls { background: #1e1e1e; padding: 15px; border-top: 1px solid #333; }
+        input { width: 100%; padding: 12px; border: none; border-radius: 5px; background: #333; color: white; margin-bottom: 10px; box-sizing: border-box; outline: none; }
+        .btn-group { display: flex; gap: 10px; }
+        button { flex: 1; padding: 12px; border: none; border-radius: 5px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .send-btn { background: #2ecc71; color: white; }
+        .ypx-btn { background: #e74c3c; color: white; }
+        @keyframes slideIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body id="appBody">
+
+<div class="container">
+    <header>
+        <span style="width: 20px;"></span> 
+        <span>🚗 YOLDA NƏ VAR? (CANLI)</span>
+        <span class="admin-trigger" onclick="loginAdmin()">⚙️</span>
+    </header>
+    
+    <div id="chat-box"></div>
+
+    <div id="loc-modal">
+        <h4 style="margin: 0 0 10px 0; text-align: center; color: #e74c3c;">Bakı üzrə məkan seçin:</h4>
+        <div class="loc-grid">
+            <div class="loc-item" onclick="selectLoc('28 May')">28 May</div>
+            <div class="loc-item" onclick="selectLoc('Koroğlu m.')">Koroğlu m.</div>
+            <div class="loc-item" onclick="selectLoc('Nərimanov')">Nərimanov</div>
+            <div class="loc-item" onclick="selectLoc('Əhmədli')">Əhmədli</div>
+            <div class="loc-item" onclick="selectLoc('20 Yanvar')">20 Yanvar</div>
+            <div class="loc-item" onclick="selectLoc('Yasamal')">Yasamal</div>
+        </div>
+        <button onclick="closeLocs()" style="width: 100%; margin-top: 10px; padding: 5px; background: #555; color: white;">Bağla</button>
+    </div>
+
+    <div class="controls">
+        <input type="text" id="msgInput" placeholder="Mesajınızı yazın...">
+        <div class="btn-group">
+            <button class="send-btn" onclick="handleSend()">Göndər</button>
+            <button class="ypx-btn" onclick="toggleLocs()">🚨 YPX BİLDİR</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // 1. Firebase Konfiqurasiyası (Sənin linkinə əsasən)
+    const firebaseConfig = {
+        databaseURL: "https://ypxhardadi-default-rtdb.firebaseio.com/"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const database = firebase.database();
+    const chatRef = database.ref('messages');
+
+    // Elementlər
+    const chatBox = document.getElementById('chat-box');
+    const msgInput = document.getElementById('msgInput');
+    const locModal = document.getElementById('loc-modal');
+    const body = document.getElementById('appBody');
+
+    let isBanned = false;
+    let isMuted = false;
+    let lastTime = 0;
+
+    // 2. BAZADAN MESAJLARI OXU (Canlı yenilənmə)
+    chatRef.limitToLast(20).on('child_added', (snapshot) => {
+        const data = snapshot.val();
+        renderMessage(data, snapshot.key);
+    });
+
+    // 3. BAZAYA MESAJ GÖNDƏR
+    function pushToFirebase(type, content) {
+        const timeStr = new Date().toLocaleTimeString('az-AZ', { hour: '2-digit', minute: '2-digit' });
+        chatRef.push({
+            type: type,
+            content: content,
+            time: timeStr,
+            timestamp: Date.now()
+        });
+    }
+
+    function renderMessage(data, key) {
+        const msgDiv = document.createElement('div');
+        msgDiv.className = `message ${data.type === 'ypx' ? 'ypx-alert' : ''}`;
+        msgDiv.setAttribute('data-key', key);
+        
+        msgDiv.innerHTML = `
+            <div>${data.content}</div>
+            <span class="time">${data.time}</span>
+            <div class="admin-controls">
+                <button class="btn-del" onclick="deleteMessage('${key}')">Sil</button>
+                <button class="btn-ban" onclick="banUser()">Banla</button>
+            </div>
+        `;
+        chatBox.appendChild(msgDiv);
+        chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    // Admin funksiyaları
+    function deleteMessage(key) {
+        if(confirm("Bu mesajı hamı üçün silinsin?")) {
+            database.ref('messages/' + key).remove();
+            location.reload(); // Sadəlik üçün yeniləyirik
+        }
+    }
+
+    function loginAdmin() {
+        const pass = prompt("Admin şifrəsini daxil edin:");
+        if (pass === "elxanbabapro") {
+            body.classList.add('is-admin');
+            alert("Admin paneli aktivdir!");
+        }
+    }
+
+    // Mesaj göndərmə məntiqi
+    function handleSend() {
+        const text = msgInput.value.trim();
+        if (text !== "" && checkSpam()) {
+            pushToFirebase('normal', `<b>Sürücü:</b> ${text}`);
+            msgInput.value = "";
+        }
+    }
+
+    function selectLoc(locName) {
+        if (checkSpam()) {
+            pushToFirebase('ypx', `🚨 <b>YPX:</b> ${locName} ərazisində reyd var!`);
+            closeLocs();
+        }
+    }
+
+    function checkSpam() {
+        if (isBanned) { alert("Bloklanmısınız!"); return false; }
+        if (isMuted) { alert("10 saniyə gözləyin!"); return false; }
+        const now = Date.now();
+        if (now - lastTime < 1500) {
+            isMuted = true;
+            alert("Spam etmə!");
+            setTimeout(() => { isMuted = false; }, 10000);
+            return false;
+        }
+        lastTime = now;
+        return true;
+    }
+
+    function toggleLocs() { locModal.style.display = (locModal.style.display === 'block') ? 'none' : 'block'; }
+    function closeLocs() { locModal.style.display = 'none'; }
+    function banUser() { if(confirm("Banla?")) { isBanned = true; alert("Bloklandı!"); } }
+    msgInput.addEventListener("keypress", (e) => { if (e.key === "Enter") handleSend(); });
+</script>
+
+</body>
+</html>
